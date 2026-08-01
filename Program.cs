@@ -19,7 +19,13 @@ builder.Services.Configure<ScheduleOptions>(builder.Configuration.GetSection(Sch
 builder.Services.Configure<SportChannelsOptions>(builder.Configuration.GetSection(SportChannelsOptions.SectionName));
 builder.Services.Configure<RoleSelectionOptions>(builder.Configuration.GetSection(RoleSelectionOptions.SectionName));
 
-builder.Services.AddHttpClient<IRssNewsService, RssNewsService>();
+builder.Services.AddHttpClient<IRssNewsService, RssNewsService>(client =>
+{
+    // ESPN's CDN (Akamai) silently blocks requests without a browser-like User-Agent,
+    // returning an empty 202 instead of the feed — confirmed live from a cloud/datacenter IP.
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+});
 
 builder.Services.AddHttpClient<ISummarizationService, GeminiSummarizationService>();
 builder.Services.AddSingleton<IPostedArticleStore, PostedArticleStore>();
