@@ -28,26 +28,42 @@ public sealed class ReactionRoleHandler
 
     private async Task HandleAsync(Cacheable<IMessageChannel, ulong> cachedChannel, SocketReaction reaction, bool add)
     {
+        _logger.LogInformation(
+            "Reaction {Action}: message {MessageId}, emote '{Emote}', user {UserId} (expecting message {ExpectedMessageId})",
+            add ? "added" : "removed", reaction.MessageId, reaction.Emote.Name, reaction.UserId, _setup.RoleSelectMessageId);
+
         // Ignore the bot's own reactions (added when building the message) and anything
         // that isn't on the one message we care about.
         if (reaction.UserId == _client.CurrentUser.Id)
             return;
 
         if (_setup.RoleSelectMessageId is not { } roleMessageId || reaction.MessageId != roleMessageId)
+        {
+            _logger.LogInformation("Ignoring: not the role-select message");
             return;
+        }
 
         var match = _setup.SportChannels.FirstOrDefault(s =>
             reaction.Emote is Emoji e && e.Name == s.Config.Emoji);
         if (match is null)
+        {
+            _logger.LogInformation("Ignoring: emote '{Emote}' didn't match any configured sport emoji", reaction.Emote.Name);
             return;
+        }
 
         if (await cachedChannel.GetOrDownloadAsync() is not SocketTextChannel textChannel)
+        {
+            _logger.LogInformation("Ignoring: channel could not be resolved as a SocketTextChannel");
             return;
+        }
 
         IGuildUser? guildUser = textChannel.Guild.GetUser(reaction.UserId)
             ?? await ((IGuild)textChannel.Guild).GetUserAsync(reaction.UserId);
         if (guildUser is null)
+        {
+            _logger.LogInformation("Ignoring: could not resolve guild user {UserId}", reaction.UserId);
             return;
+        }
 
         try
         {
