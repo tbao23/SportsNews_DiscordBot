@@ -115,6 +115,99 @@ toggling required in the Discord Developer Portal.
        double-underscore for nesting, e.g. `Discord__BotToken=...`, `Gemini__ApiKey=...`,
        in a `chmod 600` file outside the repo.
 
+## Operations (live deployment)
+
+Currently deployed on an Oracle Cloud "Always Free" VM (Ubuntu, VM.Standard.E2.1.Micro,
+region: Ashburn / AD-1). Running as a systemd service named `sportsnewsbot`.
+
+### Connecting
+
+```
+ssh -i "C:\Users\Bao\Downloads\ssh-key-2026-08-01.key" ubuntu@<public-ip>
+```
+
+Get the current public IP from the OCI Console → Compute → Instances → your instance →
+Instance access. It's an **ephemeral** public IP, so it can change if the instance is
+ever stopped/restarted (not on a simple reboot) — check the console if SSH stops
+connecting. The private key lives at `C:\Users\Bao\Downloads\ssh-key-2026-08-01.key` on
+this PC; don't lose it, there's no other way in.
+
+### Checking on the bot
+
+```
+sudo systemctl status sportsnewsbot      # is it running?
+journalctl -u sportsnewsbot -n 50 --no-pager   # last 50 log lines
+journalctl -u sportsnewsbot -f           # live-tail the logs (Ctrl+C to stop watching)
+```
+
+### Restarting / stopping
+
+```
+sudo systemctl restart sportsnewsbot
+sudo systemctl stop sportsnewsbot
+sudo systemctl start sportsnewsbot
+```
+
+`enable`d at install time, so it also auto-starts on VM reboot and auto-restarts on
+crash (`Restart=on-failure` in the unit file) — you shouldn't need these day-to-day.
+
+### Deploying a code change
+
+Loop: edit locally → build/test on your PC → push to GitHub → pull + republish on the VM:
+
+```
+# on the VM
+cd ~/SportsBallBot
+git pull
+dotnet publish -c Release -r linux-x64 --self-contained false -o /home/ubuntu/sportsnewsbot-publish
+sudo systemctl restart sportsnewsbot
+```
+
+### Key file locations on the VM
+
+| Path | What |
+|---|---|
+| `~/SportsBallBot` | git clone of this repo (source) |
+| `~/sportsnewsbot-publish` | published build that actually runs |
+| `~/sportsnewsbot.env` | secrets (`chmod 600`), read by systemd via `EnvironmentFile` |
+| `/etc/systemd/system/sportsnewsbot.service` | the systemd unit itself |
+| `~/sportsnewsbot-publish/posted-articles.json` | dedup log (git-ignored, VM-local) |
+
+### The systemd unit file, for reference
+
+```ini
+[Unit]
+Description=SportsNewsBot Discord Bot
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/sportsnewsbot-publish
+Environment=DOTNET_ROOT=/home/ubuntu/dotnet
+ExecStart=/home/ubuntu/sportsnewsbot-publish/SportsNewsBot
+EnvironmentFile=/home/ubuntu/sportsnewsbot.env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`DOTNET_ROOT` is required here specifically because the .NET runtime/SDK were installed
+to `/home/ubuntu/dotnet` (not the system default `/usr/share/dotnet`), and systemd
+services don't read `~/.bashrc` — without this line the service fails to launch
+(`status=131`) even though the same binary runs fine from an interactive SSH shell.
+
+### Known non-bugs (don't re-debug these)
+
+- **"Added missing reaction" logged every startup**, even for sports that already have
+  the reaction: harmless Discord.Net cache quirk on the pinned message; re-adding an
+  existing reaction is a no-op on Discord's side.
+- **`/sportsnews` output only covers the last 24h and skips anything already posted**:
+  working as intended (`PostedArticleStore`, 14-day retention) — not a bug if a
+  re-run looks "light."
+
 ## Extension points
 
 - Add a sport: one new block under `SportChannels:Sports` in `appsettings.json`, restart.
