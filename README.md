@@ -1,0 +1,127 @@
+# Sports News Discord Bot
+
+## Architecture
+
+One long-running process (Worker Service) — required because slash commands and reaction
+roles both need a live gateway connection, which Task Scheduler running a script once a
+day can't provide.
+
+```
+Program.cs
+├─ SportsNewsWorker (BackgroundService)
+│    ├─ owns the Discord gateway connection (Discord.Net)
+│    ├─ on Ready: runs GuildSetupService (creates channels/roles/role-message if missing)
+│    ├─ registers the /sportsnews slash command
+│    ├─ runs an internal daily timer
+│    └─ resolves ReactionRoleHandler (so it subscribes to reaction events)
+│
+├─ GuildSetupService  <-- idempotent: finds-or-creates everything, safe to rerun on restart
+│    ├─ per sport: role + text channel (grouped under a category)
+│    └─ one pinned message with all 6 emoji reactions
+│
+├─ ReactionRoleHandler  <-- listens for reactions on that one message, adds/removes roles
+│
+├─ SportsNewsPipeline  <-- single source of truth, called by BOTH the timer and the slash command
+│    ├─ RssNewsService          (fetch: per-sport RSS feeds, deterministic, no LLM)
+│    └─ GeminiSummarizationService  (summarize: one Gemini API call per article)
+│
+└─ SportsNewsModule (slash command: /sportsnews [sport])
+```
+
+No agent framework (MAF) here — this is a fixed sequence (fetch → summarize → format →
+post) with no branching decisions for a model to make. Gemini only ever does one thing:
+"summarize this text." Summarization calls out to the Gemini API rather than a local
+model, which is what makes this portable to a plain Linux VM (no local model runtime or
+GPU/CPU inference dependency required).
+
+## What gets created automatically
+
+On first connect, for each of the 6 configured sports:
+- A role (e.g. "NFL Fan")
+- A text channel (e.g. #nfl), grouped under a "Sports News" category
+- One shared #sports-roles channel with a single pinned message — react with a sport's
+  emoji to get that role (and unreact to remove it)
+
+Re-running the bot won't duplicate any of this — it matches existing channels/roles by
+name and the pinned message by a marker in its embed footer.
+
+## Required bot permissions
+
+When generating the OAuth2 invite URL, the bot needs:
+- **Manage Roles** — to create the 6 sport roles
+- **Manage Channels** — to create the 6 sport channels + category + roles channel
+- **Send Messages**, **Embed Links** — to post news and the role-select message
+- **Add Reactions** — to seed the initial reactions on the role-select message
+
+**Important gotcha:** after inviting the bot, go to Server Settings → Roles and drag the
+bot's own role **above** all 6 sport roles it creates. If the bot's role sits below a role
+it's trying to assign, Discord silently rejects the assignment — no error shown to the
+user, just nothing happens. Check this after first run.
+
+Gateway intents needed: `Guilds` and `GuildMessageReactions` — both non-privileged, no
+toggling required in the Discord Developer Portal.
+
+## Setup
+
+1. **NuGet packages** — versions in the `.csproj` are verified against the live NuGet
+   registry and, for Discord.Net/Gemini, exercised against the real services. `dotnet
+   restore` should just work.
+
+2. **Discord bot & token**
+   - Create an application at https://discord.com/developers/applications
+   - Bot tab → reset token, copy it
+   - OAuth2 → URL Generator → scope `bot` + `applications.commands`; permissions as
+     listed above → use the generated URL to invite it to your server
+   - **Don't put the token in `appsettings.json`.** Use user secrets (dev) or an
+     environment variable (production — see below):
+     ```
+     dotnet user-secrets set "Discord:BotToken" "your-token-here"
+     dotnet user-secrets set "Discord:GuildId" "your-server-id"
+     ```
+
+3. **Gemini API key** — `GeminiSummarizationService` calls the Gemini API's
+   `generateContent` endpoint directly over HTTP (verified live, no SDK). Get a key at
+   https://aistudio.google.com/apikey, then:
+     ```
+     dotnet user-secrets set "Gemini:ApiKey" "your-key-here"
+     ```
+   `Gemini:Model` in `appsettings.json` defaults to `gemini-3.1-flash-lite` — chosen for
+   its daily/per-minute rate limits (500 RPD / 15 RPM on the free tier at time of
+   writing) being generous enough for this workload (up to ~30 summarization calls per
+   run across 6 sports) versus e.g. `gemini-2.5-flash`'s 20 RPD. Check your own quota at
+   https://aistudio.google.com/usage if you change models.
+
+4. **RSS feed URLs** — verified live against the actual feeds (including running them
+   through `RssNewsService`'s real parsing code, not just checking they return XML).
+   `WWE.com`'s feed is dead (404) and was removed — ESPN's WWE feed covers it.
+
+5. **Run it**
+   - Dev: `dotnet run` — registers commands to `GuildId` instantly
+   - Production: this app is portable (no local model runtime or OS-specific
+     dependency beyond `Microsoft.Extensions.Hosting.WindowsServices`, which is a no-op
+     off Windows). Two supported paths:
+     - **Windows Service** (on a Windows box):
+       ```
+       dotnet publish -c Release -r win-x64 --self-contained -o ./publish
+       sc create SportsNewsBot binPath="C:\path\to\publish\SportsNewsBot.exe"
+       sc start SportsNewsBot
+       ```
+     - **Linux via systemd** (e.g. Oracle Cloud free-tier VM):
+       ```
+       dotnet publish -c Release -r linux-x64 --self-contained -o ./publish
+       ```
+       Set secrets via an `EnvironmentFile` referenced from the systemd unit (never via
+       `dotnet user-secrets`, which is dev-only and local to one machine/user profile) —
+       double-underscore for nesting, e.g. `Discord__BotToken=...`, `Gemini__ApiKey=...`,
+       in a `chmod 600` file outside the repo.
+
+## Extension points
+
+- Add a sport: one new block under `SportChannels:Sports` in `appsettings.json`, restart.
+  It'll get its own role/channel/reaction on next connect automatically.
+- `RoleSelection:CategoryName` — set to `""` to skip grouping channels under a category.
+- `Schedule:DailyPostTimeUtc` — when the automatic post fires.
+- `SportsNewsPipeline.BuildEmbed` — tweak embed formatting (thumbnails, colors, fields).
+- Second reaction-role message, or per-sport sub-roles (e.g. per-team) — `GuildSetupService`
+  is the place to extend; it already tracks one message ID, generalizing to several is a
+  small change, not a redesign.

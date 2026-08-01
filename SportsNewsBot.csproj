@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SportsNewsBot</RootNamespace>
+    <UserSecretsId>sportsnewsbot-secrets</UserSecretsId>
+    <!-- NOT invariant-globalization: Discord.Net's RestGuild.Update parses the guild's
+         preferred_locale into a CultureInfo internally — verified live that this throws
+         CultureNotFoundException under InvariantGlobalization=true the moment
+         DiscordSocketRestClient.GetGuildAsync is called (needed by GuildSetupService's
+         REST-based guild fetch). -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Discord.Net" Version="3.20.1" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.10" />
+    <!-- AddWindowsService is a safe no-op on non-Windows platforms, so this stays even though
+         the primary deploy target is a Linux VM (Oracle Cloud) — lets this still run as a
+         Windows Service if ever run on a Windows box too. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+    <PackageReference Include="System.ServiceModel.Syndication" Version="10.0.10" />
+  </ItemGroup>
+
+</Project>
