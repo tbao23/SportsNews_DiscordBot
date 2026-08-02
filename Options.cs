@@ -21,8 +21,13 @@ public sealed class ScheduleOptions
 {
     public const string SectionName = "Schedule";
 
-    /// <summary>Time of day (UTC) the daily post should fire, e.g. "13:00:00".</summary>
-    public TimeSpan DailyPostTimeUtc { get; set; } = new(13, 0, 0);
+    /// <summary>Local time of day the daily post should fire, e.g. "18:00:00".</summary>
+    public TimeSpan DailyPostTimeLocal { get; set; } = new(18, 0, 0);
+
+    /// <summary>IANA time zone ID (e.g. "America/New_York") the above time is in. Using a
+    /// named zone rather than a fixed UTC offset means DST transitions are handled
+    /// automatically — no manual adjustment twice a year.</summary>
+    public string TimeZoneId { get; set; } = "America/New_York";
 }
 
 public sealed class FeedSource

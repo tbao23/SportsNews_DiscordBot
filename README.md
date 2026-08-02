@@ -213,7 +213,9 @@ services don't read `~/.bashrc` — without this line the service fails to launc
 - Add a sport: one new block under `SportChannels:Sports` in `appsettings.json`, restart.
   It'll get its own role/channel/reaction on next connect automatically.
 - `RoleSelection:CategoryName` — set to `""` to skip grouping channels under a category.
-- `Schedule:DailyPostTimeUtc` — when the automatic post fires.
+- `Schedule:DailyPostTimeLocal` / `Schedule:TimeZoneId` — when the automatic post fires,
+  as a local wall-clock time in a named IANA time zone (e.g. `America/New_York`) rather
+  than a fixed UTC offset — DST transitions are handled automatically.
 - `SportsNewsPipeline.BuildEmbed` — tweak embed formatting (thumbnails, colors, fields).
 - Second reaction-role message, or per-sport sub-roles (e.g. per-team) — `GuildSetupService`
   is the place to extend; it already tracks one message ID, generalizing to several is a

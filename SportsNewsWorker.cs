@@ -23,6 +23,7 @@ public sealed class SportsNewsWorker : BackgroundService
     private readonly IServiceProvider _services;
     private readonly DiscordOptions _discordOptions;
     private readonly ScheduleOptions _scheduleOptions;
+    private readonly TimeZoneInfo _scheduleTimeZone;
     private readonly ILogger<SportsNewsWorker> _logger;
     // RunContinuationsAsynchronously: TrySetResult happens on Discord.Net's gateway dispatch
     // thread (from OnReadyAsync) — without this, ExecuteAsync's continuation (guild command
@@ -45,6 +46,7 @@ public sealed class SportsNewsWorker : BackgroundService
         _services = services;
         _discordOptions = discordOptions.Value;
         _scheduleOptions = scheduleOptions.Value;
+        _scheduleTimeZone = TimeZoneInfo.FindSystemTimeZoneById(_scheduleOptions.TimeZoneId);
         _logger = logger;
         _ = reactionRoleHandler;
 
@@ -92,7 +94,7 @@ public sealed class SportsNewsWorker : BackgroundService
     {
         while (!ct.IsCancellationRequested)
         {
-            var delay = TimeUntilNextRun(DateTimeOffset.UtcNow, _scheduleOptions.DailyPostTimeUtc);
+            var delay = TimeUntilNextRun(DateTimeOffset.UtcNow, _scheduleOptions.DailyPostTimeLocal, _scheduleTimeZone);
             _logger.LogInformation("Next scheduled post in {Delay}", delay);
 
             try
@@ -108,11 +110,21 @@ public sealed class SportsNewsWorker : BackgroundService
         }
     }
 
-    internal static TimeSpan TimeUntilNextRun(DateTimeOffset nowUtc, TimeSpan dailyTimeUtc)
+    /// <summary>
+    /// Computed against a named time zone (not a fixed UTC offset) so the daily post stays
+    /// pinned to the same local wall-clock time across DST transitions with no manual
+    /// adjustment twice a year.
+    /// </summary>
+    internal static TimeSpan TimeUntilNextRun(DateTimeOffset nowUtc, TimeSpan dailyTimeLocal, TimeZoneInfo timeZone)
     {
-        var todayRun = new DateTimeOffset(nowUtc.Year, nowUtc.Month, nowUtc.Day, 0, 0, 0, TimeSpan.Zero) + dailyTimeUtc;
-        var nextRun = todayRun > nowUtc ? todayRun : todayRun.AddDays(1);
-        return nextRun - nowUtc;
+        var nowLocal = TimeZoneInfo.ConvertTime(nowUtc, timeZone);
+        var todayRunLocal = new DateTime(nowLocal.Year, nowLocal.Month, nowLocal.Day, 0, 0, 0, DateTimeKind.Unspecified) + dailyTimeLocal;
+
+        var nextRunUtc = TimeZoneInfo.ConvertTimeToUtc(todayRunLocal, timeZone);
+        if (nextRunUtc <= nowUtc)
+            nextRunUtc = TimeZoneInfo.ConvertTimeToUtc(todayRunLocal.AddDays(1), timeZone);
+
+        return nextRunUtc - nowUtc;
     }
 
     private async Task PostDailySummaryAsync(CancellationToken ct)
