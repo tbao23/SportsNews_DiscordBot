@@ -93,7 +93,16 @@ toggling required in the Discord Developer Portal.
 
 4. **RSS feed URLs** — verified live against the actual feeds (including running them
    through `RssNewsService`'s real parsing code, not just checking they return XML).
-   `WWE.com`'s feed is dead (404) and was removed — ESPN's WWE feed covers it.
+   `WWE.com`'s feed is dead (404). **ESPN's feeds are also unusable** — as of Aug 2026
+   ESPN put every RSS endpoint (`espn.com/espn/rss/...`) behind AWS WAF bot-detection
+   that returns an empty `202` with `x-amzn-waf-action: challenge` to any non-browser
+   HTTP client, regardless of `User-Agent` — confirmed dead from both a home IP and the
+   Oracle Cloud VM (ruling out an IP-reputation/cloud-specific block). NFL.com and
+   NBA.com no longer expose any public RSS feed at all (404/redirect to a homepage HTML
+   page); NHL.com's `/rss/news` redirects to its homepage too. MLB.com's official feed
+   still works. Current sourcing: Yahoo Sports for all 6 sports (primary), MLB.com as a
+   second source for MLB, and Wrestling Inc + Cageside Seats for WWE (no Yahoo feed
+   exists for wrestling).
 
 5. **Run it**
    - Dev: `dotnet run` — registers commands to `GuildId` instantly
